@@ -1,0 +1,26 @@
+/* Gobble Run — style.css: the page frame around the canvas. */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: #2a1a0c;
+  background-image: radial-gradient(circle at 50% 20%, #4a2e14, #2a1a0c 70%);
+  color: #ffe9c4;
+  font-family: Verdana, Geneva, sans-serif;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.stage { text-align: center; padding: 12px; }
+canvas {
+  display: block;
+  width: min(96vw, 960px);
+  height: auto;
+  border: 4px solid #e8a13c;
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  background: #ffd98a;
+  cursor: crosshair;
+  touch-action: none;
+}
+.hint { font-size: 13px; opacity: 0.85; margin: 10px 0 0; }
