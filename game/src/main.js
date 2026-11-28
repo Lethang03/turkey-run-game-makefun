@@ -4,12 +4,14 @@
 // The simulation itself lives in world.js; the pictures in render.js.
 
 import { VIEW } from './config.js';
-import { createWorld, stepWorld, EVENT_HIT, EVENT_CAUGHT, EVENT_ESCAPED, EVENT_STAGE, EVENT_SPOTTED, EVENT_PICKUP, EVENT_GOLD, EVENT_DASH, EVENT_SIZZLE } from './world.js';
+import { createWorld, stepWorld, EVENT_HIT, EVENT_CAUGHT, EVENT_ESCAPED, EVENT_STAGE, EVENT_SPOTTED, EVENT_PICKUP, EVENT_GOLD, EVENT_DASH, EVENT_SIZZLE, EVENT_POWERUP, EVENT_SHIELDBREAK, EVENT_LEVELUP } from './world.js';
+import { enterEndlessForest } from './endless.js';
 import { SoundBank } from './audio.js';
 import { Input } from './input.js';
 import { stageShot } from './shots.js';
 import {
   SCREEN_TITLE, SCREEN_PLAY, SCREEN_CAUGHT, SCREEN_ESCAPED, SCREEN_PAUSE,
+  ESCAPED_ENDLESS_BTN,
   drawWorld, drawTitle, drawCaught, drawEscaped, drawPause,
 } from './render.js';
 
@@ -35,6 +37,13 @@ function startRun() {
   paused = false;
 }
 
+/** Keep the same run going into the Endless Forest: score and clock carry over. */
+function startEndless() {
+  world = enterEndlessForest(world);
+  screen = SCREEN_PLAY;
+  paused = false;
+}
+
 function backToTitle() {
   world = createWorld();
   screen = SCREEN_TITLE;
@@ -46,6 +55,9 @@ function handleEvents(events) {
     sounds.pickup(true);
     sounds.gobble();
   }
+  if (events & EVENT_POWERUP) sounds.powerup();
+  if (events & EVENT_SHIELDBREAK) sounds.shieldBreak();
+  if (events & EVENT_LEVELUP) sounds.levelUp();
   if (events & EVENT_DASH) sounds.flap();
   if (events & EVENT_SPOTTED) sounds.alarm();
   if (events & EVENT_SIZZLE) sounds.whoosh();
@@ -68,6 +80,7 @@ input.onAnyKey = (key) => {
   if (key === 'enter' && screen === SCREEN_TITLE) startRun();
   else if (key === 'r' && (screen === SCREEN_CAUGHT || screen === SCREEN_ESCAPED)) startRun();
   else if (key === 'enter' && (screen === SCREEN_CAUGHT || screen === SCREEN_ESCAPED)) startRun();
+  else if (key === 'e' && screen === SCREEN_ESCAPED) startEndless();
 };
 input.onPause = () => {
   if (screen === SCREEN_PLAY) paused = !paused;
@@ -79,10 +92,18 @@ input.onMute = () => {
 input.onRestart = () => {
   if (screen === SCREEN_CAUGHT || screen === SCREEN_ESCAPED) startRun();
 };
-canvas.addEventListener('pointerdown', () => {
+canvas.addEventListener('pointerdown', (event) => {
   sounds.unlock();
   if (screen === SCREEN_TITLE) startRun();
-  else if (screen === SCREEN_CAUGHT || screen === SCREEN_ESCAPED) startRun();
+  else if (screen === SCREEN_ESCAPED) {
+    // The escaped screen has two buttons: run again, or the Endless Forest.
+    const rect = canvas.getBoundingClientRect();
+    const gx = ((event.clientX - rect.left) / rect.width) * 960;
+    const gy = ((event.clientY - rect.top) / rect.height) * 600;
+    const inBtn = (b) => gx >= b.x && gx <= b.x + b.w && gy >= b.y && gy <= b.y + b.h;
+    if (inBtn(ESCAPED_ENDLESS_BTN)) startEndless();
+    else startRun();
+  } else if (screen === SCREEN_CAUGHT) startRun();
 });
 
 // Debug/testing hook: the play-test reads the live state through this.
@@ -91,6 +112,7 @@ window.TURKEY_DEBUG = {
   get world() { return world; },
   get best() { return best; },
   start: startRun,
+  startEndless,
 };
 
 function frame(now) {

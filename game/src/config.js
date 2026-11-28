@@ -43,10 +43,32 @@ export const CORN = { score: 50, goldScore: 150, target: 5, goldEverySeconds: 13
 export const OVEN = { heatToBurn: 0.65 };
 export const LIVES = 3;
 export const STAGE_BONUS = 500;
+/** The three story stages; stage 4 (the Endless Forest) is unlocked, not gated. */
+export const STORY_STAGE_COUNT = 3;
 /** Corn the turkey must eat in a stage before its gate swings open. */
 export function cornNeeded(stageIndex) {
-  return 3 + stageIndex;
+  return 4 + stageIndex;
 }
+
+/** Corn eaten quickly chains into a combo: each step adds +25% score, to x2.5. */
+export const COMBO = { windowSeconds: 3, stepBonus: 0.25, maxMultiplier: 2.5, maxChain: 8 };
+
+/** Power-ups: a golden feather (shield) and a chilli pepper (speed burst). */
+export const POWERUP = {
+  spawnEverySeconds: 11,
+  shieldSeconds: 0, // a shield lasts until it blocks one hit
+  chiliSeconds: 5,
+  chiliSpeed: 1.35,
+};
+
+/** The Endless Forest: after escaping, Gus gets faster every level. */
+export const ENDLESS = {
+  levelSeconds: 25,
+  farmerSpeedPerLevel: 14,
+  fallIntervalPerLevel: -0.12,
+  minFallInterval: 0.55,
+  levelBonus: 250,
+};
 
 // Stage layouts. The oven moves each stage so the hot zone is always a new
 // problem: a smokehouse oven in the yard, a brick oven in the barn, and the big
@@ -99,6 +121,22 @@ export const STAGES = [
     ],
     fences: [{ x: 0, y: 96, w: 960, h: 10 }],
     banner: 'Last stretch — the forest gate is past the range!',
+  },
+  {
+    name: '4 · THE ENDLESS FOREST',
+    sky: ['#1e3a24', '#2e5a30'],
+    ground: '#4a3a22',
+    grass: '#2e5a30',
+    oven: { x: -400, y: -400, w: 10, h: 10 }, // no oven in the woods: it is off-screen
+    ovenLabel: '',
+    gate: { x: 908, y: 250, w: 44, h: 150 },
+    hay: [
+      { x: 150, y: 380, w: 120, h: 78 },
+      { x: 420, y: 130, w: 120, h: 78 },
+      { x: 640, y: 430, w: 120, h: 78 },
+    ],
+    fences: [{ x: 0, y: 96, w: 960, h: 10 }],
+    banner: 'ENDLESS FOREST — how long can you last?',
   },
 ];
 

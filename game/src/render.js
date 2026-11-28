@@ -3,13 +3,18 @@
 // Gus, the farm, the barn, the kitchen, the oven, the knives, the HUD and every
 // screen. No images, no external assets; every picture on screen is code here.
 
-import { VIEW, STAGES, cornNeeded } from './config.js';
+import { VIEW, STAGES, ENDLESS, cornNeeded } from './config.js';
+import { runStatsRows } from './runstats.js';
 
 export const SCREEN_TITLE = 'title';
 export const SCREEN_PLAY = 'play';
 export const SCREEN_CAUGHT = 'caught';
 export const SCREEN_ESCAPED = 'escaped';
 export const SCREEN_PAUSE = 'pause';
+
+/** Click targets on the ESCAPED screen, in game coordinates (960x600). */
+export const ESCAPED_RESTART_BTN = { x: 330, y: 420, w: 300, h: 36 };
+export const ESCAPED_ENDLESS_BTN = { x: 330, y: 462, w: 300, h: 36 };
 
 const TAU = Math.PI * 2;
 
@@ -318,6 +323,53 @@ function drawGate(ctx, gate, t, open, needText) {
   text(ctx, 'FOREST', g.x + g.w / 2, g.y - 34, 11, '#ffffff', 'center', 'bold', 'Verdana');
 }
 
+function drawPowerup(ctx, pu) {
+  const bobY = Math.sin(pu.bob) * 3;
+  ctx.save();
+  ctx.translate(pu.x, pu.y + bobY);
+  // halo so the pick-up reads from across the field
+  ctx.globalAlpha = 0.3 + Math.sin(pu.bob * 2) * 0.12;
+  ctx.fillStyle = pu.kind === 'shield' ? '#ffd94d' : '#ff6a3c';
+  ctx.beginPath();
+  ctx.arc(0, 0, 20, 0, TAU);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  if (pu.kind === 'shield') {
+    // a golden feather: vane + shaft + quill
+    ctx.rotate(-0.6);
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7, 14, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#fff3c4';
+    ctx.beginPath();
+    ctx.ellipse(0, -2, 3.5, 10, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#b8892a';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(0, 16);
+    ctx.stroke();
+  } else {
+    // a chilli pepper: red pod, green stem
+    ctx.rotate(0.5);
+    ctx.fillStyle = '#e83a24';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7, 13, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ff7a5c';
+    ctx.beginPath();
+    ctx.ellipse(-2, -3, 3, 9, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#4d8a2e';
+    ctx.beginPath();
+    ctx.ellipse(0, -14, 5, 3.5, 0.3, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawCorn(ctx, c) {
   const bobY = Math.sin(c.bob) * 3;
   const gold = c.kind === 'gold';
@@ -356,13 +408,14 @@ function drawBackground(ctx, stage, t) {
   grad.addColorStop(1, stage.ground);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
-  // sun / moon
-  if (stage === STAGES[2]) {
+  // sun / moon — at night the moon hangs on the left, clear of the HUD text
+  const night = stage === STAGES[2] || stage === STAGES[3];
+  if (night) {
     ctx.fillStyle = '#ffe9a8';
-    ellipse(ctx, 820, 60, 26, 26);
+    ellipse(ctx, 140, 60, 26, 26);
     ctx.fillStyle = '#e8d28a';
-    ellipse(ctx, 812, 54, 6, 6);
-    ellipse(ctx, 828, 66, 4, 4);
+    ellipse(ctx, 132, 54, 6, 6);
+    ellipse(ctx, 148, 66, 4, 4);
   } else {
     ctx.fillStyle = '#fff2b0';
     ellipse(ctx, 820, 60, 30, 30);
@@ -377,11 +430,11 @@ function drawBackground(ctx, stage, t) {
     }
   }
   // clouds / stars
-  ctx.fillStyle = stage === STAGES[2] ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.85)';
+  ctx.fillStyle = night ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.85)';
   for (let i = 0; i < 4; i += 1) {
     const cx = ((i * 260 + t * 6) % 1100) - 60;
     const cy = 34 + i * 18;
-    if (stage === STAGES[2]) {
+    if (night) {
       ellipse(ctx, cx, cy, 2, 2);
     } else {
       ellipse(ctx, cx, cy, 26, 11);
@@ -432,11 +485,15 @@ function drawHud(ctx, world) {
   rr(ctx, 8, 8, VIEW.width - 16, 46, 10);
   ctx.fill();
   text(ctx, `SCORE ${world.score}`, 24, 31, 20, '#ffd94d', 'left');
-  text(ctx, `🌽 ${Math.min(world.stageCorn, cornNeeded(world.stageIndex))}/${cornNeeded(world.stageIndex)}`, 210, 31, 18, world.gateOpen ? '#7fd94d' : '#ffe9a8', 'left');
-  text(ctx, `${Math.floor(world.distance)} m`, 300, 31, 18, '#ffe9a8', 'left');
+  // corn progress toward the gate — in the forest there is no gate, so show the total
+  if (world.endless) {
+    text(ctx, `🌽 ${world.corn}`, 200, 31, 18, '#ffe9a8', 'left');
+  } else {
+    text(ctx, `🌽 ${Math.min(world.stageCorn, cornNeeded(world.stageIndex))}/${cornNeeded(world.stageIndex)}`, 200, 31, 18, world.gateOpen ? '#7fd94d' : '#ffe9a8', 'left');
+  }
   // lives as hearts
   for (let i = 0; i < 3; i += 1) {
-    const hx = 420 + i * 30;
+    const hx = 330 + i * 30;
     ctx.fillStyle = i < world.lives ? '#ff5a4e' : 'rgba(255,255,255,0.25)';
     ctx.beginPath();
     ctx.moveTo(hx, 36);
@@ -444,14 +501,28 @@ function drawHud(ctx, world) {
     ctx.bezierCurveTo(hx + 14, 34, hx + 10, 26, hx, 36);
     ctx.fill();
   }
-  // stage + progress to the gate
-  text(ctx, world.stage.name, 620, 24, 13, '#ffffff', 'left', 'bold', 'Verdana');
+  // corn combo: eating fast multiplies the score, up to x2.5
+  if (world.combo >= 2) {
+    text(ctx, `COMBO x${world.combo}`, 420, 31, 18, '#ffd94d', 'left');
+  }
+  // active power-up: a feather shield that blocks one hit, or a chilli speed burst
+  if (world.shield) {
+    text(ctx, 'SHIELD', 530, 31, 14, '#ffd94d', 'left', 'bold', 'Verdana');
+  } else if (world.player.chiliT > 0) {
+    text(ctx, `CHILLI ${Math.ceil(world.player.chiliT)}s`, 530, 31, 14, '#ff6a3c', 'left', 'bold', 'Verdana');
+  }
+  // stage + progress to the gate (in the forest: the endless level instead).
+  // The label stays short on purpose: the dash indicator sits at x=900.
+  const stageLabel = world.endless ? `ENDLESS FOREST · LV ${world.endlessLevel}` : world.stage.name;
+  text(ctx, stageLabel, 640, 24, 13, '#ffffff', 'left', 'bold', 'Verdana');
   ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  rr(ctx, 620, 34, 200, 8, 4);
+  rr(ctx, 640, 34, 180, 8, 4);
   ctx.fill();
   ctx.fillStyle = '#7fd94d';
-  const prog = Math.min(1, Math.max(0, (world.player.x - 90) / 820));
-  rr(ctx, 620, 34, 200 * prog, 8, 4);
+  const prog = world.endless
+    ? Math.min(1, world.endlessT / ENDLESS.levelSeconds)
+    : Math.min(1, Math.max(0, (world.player.x - 90) / 820));
+  rr(ctx, 640, 34, 180 * prog, 8, 4);
   ctx.fill();
   // dash cooldown
   const ready = world.player.dashCd <= 0;
@@ -485,19 +556,57 @@ function drawHud(ctx, world) {
 export function drawWorld(ctx, world, t) {
   const stage = world.stage;
   drawBackground(ctx, stage, t);
-  drawOven(ctx, stage.oven, stage.ovenLabel, t);
-  drawGate(ctx, stage.gate, t, world.gateOpen, `EAT ${cornNeeded(world.stageIndex) - world.stageCorn} MORE CORN`);
+  // The Endless Forest has no oven and no gate: just trees, corn and Gus.
+  if (!world.endless) {
+    drawOven(ctx, stage.oven, stage.ovenLabel, t);
+    drawGate(ctx, stage.gate, t, world.gateOpen, `EAT ${cornNeeded(world.stageIndex) - world.stageCorn} MORE CORN`);
+  }
   for (const h of stage.hay) drawHay(ctx, h);
   for (const c of world.corns) drawCorn(ctx, c);
+  for (const pu of world.powerups) drawPowerup(ctx, pu);
   // farmer's thrown/falling knives
   for (const kn of world.knives) drawKnifeShape(ctx, kn.x, kn.y, kn.angle, kn.kind === 'thrown' ? 1.15 : 1);
   // farmer (behind the turkey when chasing from the left)
   drawFarmer(ctx, world.farmer.x, world.farmer.y, world.farmer.facing, world.farmer.walkPhase, world.farmer.state);
   // turkey
   const p = world.player;
+  // a chilli burst leaves a trail of sparks behind the turkey
+  if (p.chiliT > 0) {
+    ctx.save();
+    ctx.fillStyle = '#ff6a3c';
+    for (let i = 0; i < 5; i += 1) {
+      const sx = p.x - p.facing * (18 + i * 9) + Math.sin(t * 20 + i * 2) * 4;
+      const sy = p.y + 8 + Math.cos(t * 16 + i) * 5;
+      ctx.globalAlpha = 0.7 - i * 0.12;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 6);
+      ctx.lineTo(sx + 5, sy);
+      ctx.lineTo(sx, sy + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
   drawTurkey(ctx, p.x, p.y, p.facing, p.runPhase, {
     dash: p.dashTime > 0, invuln: p.invuln > 0, hidden: p.hidden,
   });
+  // a feather shield rings the turkey in gold until it blocks a hit
+  if (world.shield) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,217,77,0.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y - 2, 32 + Math.sin(t * 5) * 2, 0, TAU);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath();
+    ctx.arc(p.x + 26, p.y - 26, 3, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(p.x - 26, p.y + 20, 3, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
   // particles + floating text
   for (const pt of world.particles) {
     ctx.save();
@@ -518,6 +627,23 @@ export function drawWorld(ctx, world, t) {
 }
 
 // --- screens ----------------------------------------------------------------------------
+/** Two-column scorecard shared by the CAUGHT and ESCAPED screens. */
+function drawStatsGrid(ctx, world, y0) {
+  const rows = runStatsRows(world);
+  const half = Math.ceil(rows.length / 2);
+  const left = rows.slice(0, half);
+  const right = rows.slice(half);
+  ctx.textBaseline = 'middle';
+  left.forEach((row, i) => {
+    text(ctx, row[0], 250, y0 + i * 22, 13, '#c8b89a', 'left', 'bold', 'Verdana');
+    text(ctx, row[1], 430, y0 + i * 22, 14, '#ffffff', 'right', 'bold', 'Verdana');
+  });
+  right.forEach((row, i) => {
+    text(ctx, row[0], 530, y0 + i * 22, 13, '#c8b89a', 'left', 'bold', 'Verdana');
+    text(ctx, row[1], 710, y0 + i * 22, 14, '#ffffff', 'right', 'bold', 'Verdana');
+  });
+}
+
 function panel(ctx, x, y, w, h) {
   ctx.save();
   ctx.fillStyle = 'rgba(28,16,6,0.78)';
@@ -535,7 +661,7 @@ export function drawTitle(ctx, world, t) {
   ctx.fillStyle = 'rgba(20,10,4,0.45)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   ctx.restore();
-  panel(ctx, 180, 80, 600, 416);
+  panel(ctx, 180, 80, 600, 460);
   // big turkey mascot
   drawTurkey(ctx, 480, 190, 1, t * 6, { scale: 1.7 });
   outlineText(ctx, 'GOBBLE RUN', 480, 268, 56, '#ffd94d', '#5a2408');
@@ -553,7 +679,8 @@ export function drawTitle(ctx, world, t) {
   ctx.fill();
   text(ctx, '▶  CLICK OR PRESS ENTER TO PLAY', 480, 472, 14, '#1c2a10', 'center', 'bold', 'Verdana');
   ctx.restore();
-  text(ctx, '3 stages · Farmyard → Barn → Kitchen · 3 lives · Golden corn scares Gus away', 480, 522, 12, '#c8b89a', 'center', 'normal', 'Verdana');
+  text(ctx, 'NEW: golden feather = shield · chilli = speed burst · fast corn = combo up to x2.5', 480, 506, 12, '#ffd94d', 'center', 'bold', 'Verdana');
+  text(ctx, 'Escape the kitchen to unlock the ENDLESS FOREST — 4 stages, 3 lives, how long can you last?', 480, 524, 12, '#c8b89a', 'center', 'normal', 'Verdana');
 }
 
 export function drawCaught(ctx, world, t) {
@@ -562,20 +689,22 @@ export function drawCaught(ctx, world, t) {
   ctx.fillStyle = 'rgba(60,8,4,0.55)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   ctx.restore();
-  panel(ctx, 210, 100, 540, 392);
-  drawFarmer(ctx, 330, 220, 1, 0, 'chase');
-  drawTurkey(ctx, 620, 235, -1, 0, { scale: 0.9 });
-  outlineText(ctx, 'CAUGHT!', 480, 300, 54, '#ff5a4e', '#4a0800');
-  text(ctx, 'Farmer Gus has you — dinner is served…', 480, 344, 17, '#ffe9c4');
-  text(ctx, `Score ${world.score}   ·   Corn ${world.corn}   ·   Distance ${Math.floor(world.distance)} m   ·   Stage ${world.stageIndex + 1}/3`, 480, 376, 15, '#ffffff', 'center', 'bold', 'Verdana');
-  text(ctx, 'Tip: dash through Gus to bump him, hide in hay,', 480, 408, 14, '#b7e39a');
-  text(ctx, 'and never linger in the oven glow.', 480, 428, 14, '#b7e39a');
+  panel(ctx, 210, 70, 540, 452);
+  drawFarmer(ctx, 330, 200, 1, 0, 'chase');
+  drawTurkey(ctx, 620, 215, -1, 0, { scale: 0.9 });
+  outlineText(ctx, 'CAUGHT!', 480, 282, 54, '#ff5a4e', '#4a0800');
+  text(ctx, world.endless
+    ? `The forest finally got you at level ${world.endlessLevel} — dinner is served…`
+    : 'Farmer Gus has you — dinner is served…', 480, 324, 17, '#ffe9c4');
+  drawStatsGrid(ctx, world, 352);
+  text(ctx, 'Tip: dash through Gus to bump him, hide in hay,', 480, 452, 14, '#b7e39a');
+  text(ctx, 'grab the feather shield — and never linger in the oven glow.', 480, 472, 14, '#b7e39a');
   ctx.save();
   ctx.globalAlpha = 0.75 + Math.sin(t * 4) * 0.25;
   ctx.fillStyle = '#ffd94d';
-  rr(ctx, 340, 444, 280, 36, 18);
+  rr(ctx, 340, 488, 280, 32, 16);
   ctx.fill();
-  text(ctx, '↻  PRESS R OR CLICK TO RETRY', 480, 462, 14, '#3a2408', 'center', 'bold', 'Verdana');
+  text(ctx, '↻  PRESS R OR CLICK TO RETRY', 480, 504, 14, '#3a2408', 'center', 'bold', 'Verdana');
   ctx.restore();
 }
 
@@ -585,29 +714,33 @@ export function drawEscaped(ctx, world, t) {
   ctx.fillStyle = 'rgba(10,30,8,0.45)';
   ctx.fillRect(0, 0, VIEW.width, VIEW.height);
   ctx.restore();
-  panel(ctx, 180, 80, 600, 416);
-  drawTurkey(ctx, 480, 185, 1, t * 6, { scale: 1.7 });
+  panel(ctx, 180, 70, 600, 440);
+  drawTurkey(ctx, 480, 175, 1, t * 6, { scale: 1.7 });
   // confetti feathers
   for (let i = 0; i < 24; i += 1) {
     const a = (i / 24) * TAU;
     const r = 150 + Math.sin(t * 2 + i) * 14;
     ctx.fillStyle = ['#ffd94d', '#ff9a3c', '#7fd94d', '#ff5a4e'][i % 4];
-    ellipse(ctx, 480 + Math.cos(a) * r, 185 + Math.sin(a) * r * 0.7, 4, 3);
+    ellipse(ctx, 480 + Math.cos(a) * r, 175 + Math.sin(a) * r * 0.7, 4, 3);
   }
-  outlineText(ctx, 'ESCAPED!', 480, 268, 56, '#7fd94d', '#0e3a08');
-  text(ctx, 'You made it to the forest — no Thanksgiving dinner today!', 480, 312, 17, '#ffe9c4');
-  text(ctx, `Final score ${world.score}   ·   Corn ${world.corn}   ·   Distance ${Math.floor(world.distance)} m`, 480, 344, 15, '#ffffff', 'center', 'bold', 'Verdana');
-  const secs = Math.floor(world.time);
-  text(ctx, `Escape time ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}   ·   Lives left ${world.lives}`, 480, 372, 15, '#ffffff', 'center', 'bold', 'Verdana');
+  outlineText(ctx, 'ESCAPED!', 480, 256, 56, '#7fd94d', '#0e3a08');
+  text(ctx, 'You made it to the forest — no Thanksgiving dinner today!', 480, 300, 17, '#ffe9c4');
+  drawStatsGrid(ctx, world, 322);
   text(ctx, 'The turkey lives to gobble another day.', 480, 404, 14, '#b7e39a');
   ctx.save();
   ctx.globalAlpha = 0.75 + Math.sin(t * 4) * 0.25;
   ctx.fillStyle = '#ffd94d';
-  rr(ctx, 330, 424, 300, 36, 18);
+  rr(ctx, ESCAPED_RESTART_BTN.x, ESCAPED_RESTART_BTN.y, ESCAPED_RESTART_BTN.w, ESCAPED_RESTART_BTN.h, 18);
   ctx.fill();
-  text(ctx, '↻  PRESS R OR CLICK TO RUN AGAIN', 480, 442, 13, '#3a2408', 'center', 'bold', 'Verdana');
+  text(ctx, '↻  PRESS R OR CLICK TO RUN AGAIN', 480, 438, 13, '#3a2408', 'center', 'bold', 'Verdana');
   ctx.restore();
-  text(ctx, 'Best score this session is kept on the title screen.', 480, 516, 12, '#c8b89a', 'center', 'normal', 'Verdana');
+  ctx.save();
+  ctx.globalAlpha = 0.75 + Math.sin(t * 4 + 1) * 0.25;
+  ctx.fillStyle = '#7fd94d';
+  rr(ctx, ESCAPED_ENDLESS_BTN.x, ESCAPED_ENDLESS_BTN.y, ESCAPED_ENDLESS_BTN.w, ESCAPED_ENDLESS_BTN.h, 18);
+  ctx.fill();
+  text(ctx, '🌲  PRESS E FOR THE ENDLESS FOREST', 480, 480, 13, '#0e2a10', 'center', 'bold', 'Verdana');
+  ctx.restore();
 }
 
 export function drawPause(ctx) {

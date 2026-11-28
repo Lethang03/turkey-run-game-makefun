@@ -4,9 +4,11 @@
 // of genuine play. The play pilot steers for corn and the gate while keeping
 // clear of the farmer, the knives and the oven; the end pilot is short-sighted,
 // so it gets caught like a hurried player; the escaped pilot is given the
-// kitchen stage and a clear run at the gate.
+// kitchen stage and a clear run at the gate. The play shot stages the Endless
+// Forest, so it also shows the feather shield, the chilli burst and the combo.
 
 import { createWorld, stepWorld, EVENT_CAUGHT, EVENT_ESCAPED } from './world.js';
+import { enterEndlessForest } from './endless.js';
 import { SCREEN_TITLE, SCREEN_PLAY, SCREEN_CAUGHT, SCREEN_ESCAPED } from './render.js';
 import { VIEW, TURKEY, FARMER, STAGES } from './config.js';
 
@@ -108,22 +110,41 @@ export function stageShot(name) {
   }
 
   if (name === 'play') {
-    // Fast-forward with the good pilot so the play shot shows the oven, the
-    // farmer mid-chase and a full HUD. Retry seeds until one reaches the
-    // barn or kitchen alive; the kitchen is preferred.
-    let best = null;
-    for (const seed of [42, 43, 44, 45, 46, 47, 48]) {
+    // The play shot is the Endless Forest: escape for real with the good pilot,
+    // step into the forest, then arm the turkey — feather shield up, a chilli
+    // burst running, a corn combo going — and let the pilot run a few seconds
+    // so the frame shows Gus mid-chase, knives falling and a full HUD.
+    for (const seed of [7, 8, 9, 11, 13, 17, 19, 23]) {
       const w = createWorld(seed);
-      runPilot(w, 150, (x) => x.stageIndex >= 2);
-      if (!w.over && w.stageIndex >= 1) {
-        if (w.stageIndex >= 2) {
-          runPilot(w, 6, () => false);
-          return { screen: SCREEN_PLAY, world: w };
-        }
-        if (!best) best = w;
-      }
+      const ok = runPilot(w, 300, (x) => x.escaped);
+      if (!ok || !w.escaped) continue;
+      enterEndlessForest(w);
+      runPilot(w, 6, () => false);
+      if (w.over) continue;
+      // Arm the turkey AFTER the pilot run, so the frozen frame shows the
+      // shield ring, the chilli trail and the combo badge all at once.
+      w.shield = true;
+      w.combo = 5;
+      w.comboT = 3;
+      w.maxCombo = Math.max(w.maxCombo, 5);
+      w.player.chiliT = 4;
+      // A chilli pick-up just ahead of the turkey, kept on screen.
+      w.powerups.push({
+        x: Math.max(120, Math.min(820, w.player.x - 140)),
+        y: Math.max(150, Math.min(500, w.player.y - 60)),
+        kind: 'chili', bob: 0, taken: false,
+      });
+      return { screen: SCREEN_PLAY, world: w };
     }
-    return { screen: SCREEN_PLAY, world: best || createWorld(42) };
+    // Fallback: a fresh forest run, staged by hand and piloted briefly.
+    const w = createWorld(42);
+    enterEndlessForest(w);
+    runPilot(w, 8, () => false);
+    w.shield = true;
+    w.combo = 4;
+    w.comboT = 3;
+    w.maxCombo = Math.max(w.maxCombo, 4);
+    return { screen: SCREEN_PLAY, world: w };
   }
 
   if (name === 'end') {

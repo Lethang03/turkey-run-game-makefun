@@ -7,8 +7,11 @@
 // scares the farmer off. Lives run out -> caught; gate of stage 3 -> escaped.
 
 import {
-  VIEW, TURKEY, FARMER, KNIFE, CORN, OVEN, LIVES, STAGES, STAGE_BONUS, cornNeeded, makeRng,
+  VIEW, TURKEY, FARMER, KNIFE, CORN, OVEN, LIVES, STAGES, STAGE_BONUS, STORY_STAGE_COUNT, COMBO, POWERUP, cornNeeded, makeRng,
 } from './config.js';
+import { spawnPowerup, applyPowerup, nextPowerupKind, turkeySpeedMultiplier } from './powerups.js';
+import { endlessTick, endlessFarmerSpeed, endlessFallInterval, endlessLevelBonusText } from './endless.js';
+import { createRunStats } from './runstats.js';
 
 export const EVENT_HIT = 1;
 export const EVENT_CAUGHT = 2;
@@ -19,6 +22,9 @@ export const EVENT_PICKUP = 32;
 export const EVENT_GOLD = 64;
 export const EVENT_DASH = 128;
 export const EVENT_SIZZLE = 256;
+export const EVENT_POWERUP = 512;
+export const EVENT_SHIELDBREAK = 1024;
+export const EVENT_LEVELUP = 2048;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -45,7 +51,7 @@ export function createWorld(seed = 20261128) {
     spottedFlash: 0,
     player: {
       x: 90, y: 330, vx: 0, vy: 0, facing: 1,
-      dashTime: 0, dashCd: 0, invuln: 0, hidden: false, runPhase: 0, gobbleCd: 0,
+      dashTime: 0, dashCd: 0, invuln: 0, chiliT: 0, hidden: false, runPhase: 0, gobbleCd: 0,
     },
     farmer: {
       x: 60, y: 120, vx: 0, vy: 0, facing: 1,
@@ -54,10 +60,22 @@ export function createWorld(seed = 20261128) {
     },
     knives: [],
     corns: [],
+    powerups: [],
     particles: [],
     floats: [],
     fallTimer: 1.1,
     goldTimer: CORN.goldEverySeconds,
+    powerupTimer: POWERUP.spawnEverySeconds,
+    powerupCount: 0,
+    shield: false,
+    combo: 0,
+    comboT: 0,
+    maxCombo: 0,
+    endless: false,
+    endlessLevel: 1,
+    endlessT: 0,
+    bestStage: 1,
+    stats: createRunStats(),
     sizzleCd: 0,
     grace: 3.0, // opening seconds: Gus is still waking up, so the player can react
   };
@@ -103,6 +121,21 @@ function floatText(world, x, y, text, color) {
 function hurtPlayer(world, events, fromX, fromY) {
   const p = world.player;
   if (p.invuln > 0 || world.over) return events;
+  // A hit breaks the corn chain, shield or no shield: the feast is over.
+  world.combo = 0;
+  world.comboT = 0;
+  if (world.shield) {
+    world.shield = false;
+    p.invuln = 1.0;
+    burst(world, p.x, p.y, '#ffd94d', 18, 200);
+    floatText(world, p.x, p.y - 30, 'SHIELD SAVED YOU!', '#ffd94d');
+    const dx = p.x - fromX;
+    const dy = p.y - fromY;
+    const d = Math.hypot(dx, dy) || 1;
+    p.vx = (dx / d) * 300;
+    p.vy = (dy / d) * 300;
+    return events | EVENT_SHIELDBREAK;
+  }
   world.lives -= 1;
   world.heat = 0;
   p.invuln = TURKEY.invulnTime;
@@ -123,12 +156,14 @@ function hurtPlayer(world, events, fromX, fromY) {
 
 function nextStage(world) {
   world.stageIndex += 1;
+  world.bestStage = Math.max(world.bestStage, world.stageIndex + 1);
   world.stage = STAGES[world.stageIndex];
   world.score += STAGE_BONUS;
   world.banner = world.stage.banner;
   world.bannerTime = 3.2;
   world.knives.length = 0;
   world.corns.length = 0;
+  world.powerups.length = 0;
   world.player.x = 90;
   world.player.y = 330;
   world.player.vx = 0;
@@ -178,10 +213,11 @@ export function stepWorld(world, dt, ctl) {
   if (ctl.dash && p.dashCd <= 0 && p.dashTime <= 0) {
     p.dashTime = TURKEY.dashTime;
     p.dashCd = TURKEY.dashCooldown;
+    world.stats.dashes += 1;
     events |= EVENT_DASH;
     burst(world, p.x, p.y, '#fff3c4', 8, 140);
   }
-  const speed = p.dashTime > 0 ? TURKEY.dashSpeed : TURKEY.speed;
+  const speed = p.dashTime > 0 ? TURKEY.dashSpeed : TURKEY.speed * turkeySpeedMultiplier(world);
   const targetVx = mx * speed;
   const targetVy = my * speed;
   const k = Math.min(1, (TURKEY.accel / speed) * dt);
@@ -196,7 +232,11 @@ export function stepWorld(world, dt, ctl) {
   p.dashTime = Math.max(0, p.dashTime - dt);
   p.dashCd = Math.max(0, p.dashCd - dt);
   p.invuln = Math.max(0, p.invuln - dt);
+  p.chiliT = Math.max(0, (p.chiliT || 0) - dt);
   p.gobbleCd = Math.max(0, p.gobbleCd - dt);
+  // A corn combo only lives while the turkey keeps eating: 4 quiet seconds ends it.
+  world.comboT = Math.max(0, world.comboT - dt);
+  if (world.comboT <= 0) world.combo = 0;
   if (world.bannerTime > 0) world.bannerTime -= dt;
   if (world.spottedFlash > 0) world.spottedFlash -= dt;
   world.sizzleCd = Math.max(0, world.sizzleCd - dt);
@@ -215,10 +255,13 @@ export function stepWorld(world, dt, ctl) {
   f.stateT += dt;
   f.throwCd -= dt;
   f.scaredT = Math.max(0, f.scaredT - dt);
-  const farmerSpeed = FARMER.baseSpeed + FARMER.speedPerStage * world.stageIndex;
+  const stageFarmerSpeed = FARMER.baseSpeed + FARMER.speedPerStage * world.stageIndex;
+  const farmerSpeed = world.endless
+    ? endlessFarmerSpeed(stageFarmerSpeed, world.endlessLevel)
+    : stageFarmerSpeed;
   // Gus corners the turkey near the gate: he runs faster and throws sooner.
   const cornered = p.x > 640;
-  const farmerBoost = cornered ? 1.22 : 1;
+  const farmerBoost = cornered ? 1.18 : 1;
   if (f.scaredT > 0) {
     f.state = 'scared';
   } else if (p.hidden && f.state === 'chase') {
@@ -228,6 +271,7 @@ export function stepWorld(world, dt, ctl) {
     f.state = 'chase';
     f.stateT = 0;
     world.spottedFlash = 0.9;
+    world.stats.spotted += 1;
     events |= EVENT_SPOTTED;
   }
   let tx;
@@ -297,7 +341,8 @@ export function stepWorld(world, dt, ctl) {
 
   // --- falling knives ------------------------------------------------------
   world.fallTimer -= dt;
-  const fallEvery = Math.max(0.7, KNIFE.fallInterval + KNIFE.fallIntervalPerStage * world.stageIndex);
+  const fallBase = Math.max(0.7, KNIFE.fallInterval + KNIFE.fallIntervalPerStage * world.stageIndex);
+  const fallEvery = world.endless ? endlessFallInterval(fallBase, world.endlessLevel) : fallBase;
   if (world.fallTimer <= 0) {
     world.fallTimer = fallEvery * (0.8 + rng() * 0.4);
     world.knives.push({
@@ -352,9 +397,18 @@ export function stepWorld(world, dt, ctl) {
           world.gateOpen = true;
           floatText(world, world.stage.gate.x, world.stage.gate.y - 24, 'GATE OPEN!', '#7fd94d');
         }
+      } else {
+        world.stats.goldEaten += 1;
       }
-      world.score += gold ? CORN.goldScore : CORN.score;
-      floatText(world, c.x, c.y - 22, gold ? `+${CORN.goldScore} GOLD!` : `+${CORN.score}`, gold ? '#ffd94d' : '#ffe9a8');
+      // Corn eaten within the combo window chains: +25% score per link, to x2.5.
+      // The chain itself caps at 8 — past that the turkey is just well fed.
+      world.combo = world.comboT > 0 ? Math.min(COMBO.maxChain, world.combo + 1) : 1;
+      world.comboT = COMBO.windowSeconds;
+      world.maxCombo = Math.max(world.maxCombo, world.combo);
+      const comboMult = Math.min(COMBO.maxMultiplier, 1 + COMBO.stepBonus * (world.combo - 1));
+      const gained = Math.round((gold ? CORN.goldScore : CORN.score) * comboMult);
+      world.score += gained;
+      floatText(world, c.x, c.y - 22, world.combo >= 2 ? `+${gained} COMBO x${world.combo}!` : `+${gained}`, gold ? '#ffd94d' : '#ffe9a8');
       burst(world, c.x, c.y, gold ? '#ffd94d' : '#ffcf4d', gold ? 16 : 9, 130);
       if (gold) {
         f.scaredT = 3.0;
@@ -380,10 +434,31 @@ export function stepWorld(world, dt, ctl) {
     world.corns.push({ x, y, kind: 'gold', bob: 0, taken: false });
   }
 
+  // --- power-ups -------------------------------------------------------------
+  world.powerupTimer -= dt;
+  if (world.powerupTimer <= 0) {
+    world.powerupTimer = POWERUP.spawnEverySeconds;
+    spawnPowerup(world, nextPowerupKind(world.powerupCount));
+    world.powerupCount += 1;
+  }
+  for (const pu of world.powerups) {
+    if (pu.taken) continue;
+    pu.bob += dt * 3;
+    if (Math.hypot(pu.x - p.x, pu.y - p.y) < TURKEY.radius + 18) {
+      pu.taken = true;
+      const note = applyPowerup(world, pu.kind);
+      floatText(world, pu.x, pu.y - 24, note, pu.kind === 'shield' ? '#ffd94d' : '#ff6a3c');
+      burst(world, pu.x, pu.y, pu.kind === 'shield' ? '#ffd94d' : '#ff6a3c', 14, 150);
+      events |= EVENT_POWERUP;
+    }
+  }
+  world.powerups = world.powerups.filter((pu) => !pu.taken);
+
   // --- the gate (locked until the turkey has eaten enough corn) ------------
+  // In the Endless Forest there is no gate and no way out.
   const g = stage.gate;
-  if (world.gateOpen && p.x + TURKEY.radius > g.x && p.y > g.y - 10 && p.y < g.y + g.h + 10) {
-    if (world.stageIndex >= STAGES.length - 1) {
+  if (!world.endless && world.gateOpen && p.x + TURKEY.radius > g.x && p.y > g.y - 10 && p.y < g.y + g.h + 10) {
+    if (world.stageIndex >= STORY_STAGE_COUNT - 1) {
       world.over = true;
       world.escaped = true;
       world.score += Math.max(0, 1000 - Math.floor(world.time) * 5);
@@ -391,6 +466,12 @@ export function stepWorld(world, dt, ctl) {
     }
     nextStage(world);
     return events | EVENT_STAGE;
+  }
+
+  // --- endless levels --------------------------------------------------------
+  if (endlessTick(world, dt)) {
+    floatText(world, 480, 200, `LEVEL ${world.endlessLevel}! ${endlessLevelBonusText()}`, '#ffd94d');
+    events |= EVENT_LEVELUP;
   }
 
   // --- particles & floating text ----------------------------------------------

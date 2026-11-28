@@ -1,31 +1,33 @@
-// Gobble Run — the entrypoint for make.fun's turkey-run-game-01 bounty.
+// Gobble Run v2 — the make.fun entrypoint for the turkey-run-game-01 bounty.
 //
-// What this program does, in order:
-//   1. Copies this repository's game/ (the playable Gobble Run files) into the
-//      output directory, and screenshots/ beside it.
-//   2. Writes output/dossier.json with buildDossier from the vendored kit
-//      library (vendor/makefun-game.ts, kept byte-for-byte as shipped), so the
-//      judge reads exactly the files the game is made of.
+// This program is the hand-in step. It takes the repository as it stands —
+// the playable game under game/ and the real browser renders under
+// screenshots/ — and assembles the submission bundle the gate checks:
 //
-// It uses only the Node 22 standard library, reads nothing outside this
-// repository, and writes the same bytes on every run: the output directory is
-// the only thing that varies, and outside the grader's container the
-// MAKEFUN_OUTPUT_DIR environment variable stands in for /output.
+//   1. It clears the output directory and copies game/ and screenshots/ in.
+//   2. It asks the vendored kit library (vendor/makefun-game.ts, shipped
+//      byte-for-byte from the kit) to write output/dossier.json from those
+//      copied files, so the dossier describes exactly what was handed in.
+//
+// Only the Node 22 standard library is used, nothing is read from outside
+// this repository, and nothing about the run depends on the clock or on
+// randomness: two runs over the same repository write byte-identical output.
+// Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 
-// Where this file lives, and where the entry goes.
+// The repository root is the directory this file sits in.
 const repoRoot = fileURLToPath(new URL('.', import.meta.url));
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The caps the gate enforces on the handed-in files (see the kit's RULES.txt):
-// at most 4 screenshots of 256 KiB each, game/ at most 993 entries and 48 MiB
-// in all with no path over 1,000 bytes, and the dossier text capped at 160 KiB.
+// The gate's caps, from the kit's RULES.txt: at most 4 screenshots of 256 KiB,
+// game/ at most 993 entries and 48 MiB with no path over 1,000 bytes, and the
+// dossier's source text capped at 160 KiB.
 const DOSSIER_OPTIONS = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
@@ -34,23 +36,38 @@ const DOSSIER_OPTIONS = {
   game_path_max_bytes: 1000,
 };
 
-function copyEntryTree() {
+/** Wipe the output tree and copy the entry's two directories into it. */
+function stageEntryFiles() {
   mkdirSync(outputDir, { recursive: true });
-  // Start clean so a stale file from an earlier run can never leak in.
-  rmSync(join(outputDir, 'game'), { recursive: true, force: true });
-  rmSync(join(outputDir, 'screenshots'), { recursive: true, force: true });
-  cpSync(join(repoRoot, 'game'), join(outputDir, 'game'), { recursive: true });
-  if (existsSync(join(repoRoot, 'screenshots'))) {
-    cpSync(join(repoRoot, 'screenshots'), join(outputDir, 'screenshots'), { recursive: true });
-  } else {
-    mkdirSync(join(outputDir, 'screenshots'), { recursive: true });
+  for (const name of ['game', 'screenshots']) {
+    const target = join(outputDir, name);
+    rmSync(target, { recursive: true, force: true });
+    const source = join(repoRoot, name);
+    if (existsSync(source)) {
+      cpSync(source, target, { recursive: true });
+    } else {
+      mkdirSync(target, { recursive: true });
+    }
   }
 }
 
-function writeDossier() {
+/** Build the dossier from the staged files and write it out. */
+function writeDossierFile() {
   const dossier = buildDossier(outputDir, DOSSIER_OPTIONS);
   writeFileSync(join(outputDir, 'dossier.json'), dossier);
 }
 
-copyEntryTree();
-writeDossier();
+/** A staged tree is only worth handing in if the game and its shots are there. */
+function sanityCheckStagedFiles() {
+  const index = join(outputDir, 'game', 'index.html');
+  if (!existsSync(index) || !statSync(index).isFile()) {
+    throw new Error(`staged entry is missing its game: ${index}`);
+  }
+  const shots = join(outputDir, 'screenshots');
+  if (!existsSync(shots)) throw new Error(`staged entry is missing screenshots: ${shots}`);
+}
+
+stageEntryFiles();
+sanityCheckStagedFiles();
+writeDossierFile();
+console.log(`Gobble Run staged in ${outputDir}`);

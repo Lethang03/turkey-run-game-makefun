@@ -90,6 +90,27 @@ export class SoundBank {
     this._tone(gold ? 990 : 780, gold ? 1320 : 1040, 0.12, 'sine', 0.25, 0.07);
   }
 
+  /** A power-up grabbed: a bright rising chime. */
+  powerup() {
+    this._tone(660, 660, 0.09, 'sine', 0.3);
+    this._tone(880, 880, 0.09, 'sine', 0.3, 0.08);
+    this._tone(1320, 1320, 0.16, 'sine', 0.28, 0.16);
+  }
+
+  /** The feather shield shatters: a metallic clang, then a low thud. */
+  shieldBreak() {
+    this._noise(0.12, 3200, 0.3, 0, 'highpass');
+    this._tone(1200, 300, 0.18, 'square', 0.16);
+    this._tone(140, 70, 0.2, 'sine', 0.3, 0.1);
+  }
+
+  /** An endless level rises: a bold two-note fanfare. */
+  levelUp() {
+    this._tone(523, 523, 0.12, 'triangle', 0.3);
+    this._tone(784, 784, 0.2, 'triangle', 0.3, 0.12);
+    this._tone(1047, 1047, 0.24, 'triangle', 0.28, 0.26);
+  }
+
   /** Farmer spots the turkey: a short two-tone alarm. */
   alarm() {
     this._tone(740, 740, 0.12, 'square', 0.16);
